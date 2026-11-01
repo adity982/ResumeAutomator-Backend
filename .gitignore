@@ -16,4 +16,5 @@ build/
 *.egg-info/
 *.log
 .cache/
+.local-release/
 evaluation-results/

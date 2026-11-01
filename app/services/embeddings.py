@@ -25,7 +25,7 @@ def embed(texts: list[str], *, query: bool = False) -> list[list[float] | None]:
     if settings.embedding_provider == "lexical":
         return [None] * len(texts)
     encoder = model()
-    vectors = encoder.query_embed(texts) if query else encoder.passage_embed(texts)
+    vectors = encoder.query_embed(texts, batch_size=settings.embedding_batch_size) if query else encoder.passage_embed(texts, batch_size=settings.embedding_batch_size)
     result = []
     for vector in vectors:
         values = [float(value) for value in vector]

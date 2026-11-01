@@ -229,7 +229,7 @@ def delete_document(document_id: int, db: Session = Depends(get_db), auth: schem
 @router.post("/documents/export")
 def export_document(payload: schemas.ExportRequest, auth: schemas.AuthUser = Depends(get_current_user)):
     try:
-        content = create_pdf(payload.text, payload.template, payload.doc_type) if payload.format == "pdf" else create_docx(payload.text, payload.template, payload.doc_type)
+        content = create_pdf(payload.text, payload.template, payload.doc_type, payload.one_page) if payload.format == "pdf" else create_docx(payload.text, payload.template, payload.doc_type)
     except InvalidDocument as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     extension = payload.format
@@ -295,10 +295,24 @@ def tailor_resume(payload: schemas.TailorRequest, db: Session = Depends(get_db),
             raise HTTPException(409, "Choose only reviewed evidence from an available source.")
         statements.append(evidence.approved_statement)
         citations.append({"evidence_id": evidence.id, "url": evidence.source_url, "statement": evidence.approved_statement, "source_id": source.id})
-    if not statements:
-        return ai.tailor(payload.resume_text, payload.jd_text, payload.confirmed_facts)
-    text = payload.resume_text.rstrip() + "\n\nSELECTED PROJECT CONTRIBUTIONS\n" + "\n".join("- " + statement for statement in statements)
-    return schemas.TailorResult(original=payload.resume_text, tailored=text, added_phrases=statements, citations=citations, warnings=["These bullets reproduce your reviewed contribution statements. Edit and approve the final resume before using it."])
+    career_sections = {}
+    for evidence_id in dict.fromkeys(payload.career_evidence_ids):
+        item = owned(db, models.CareerEvidence, evidence_id, auth)
+        if not item.verified:
+            raise HTTPException(409, "Review profile evidence before including it.")
+        section = {"certification": "CERTIFICATIONS", "education": "EDUCATION", "skill": "SKILLS"}.get(item.category, "ADDITIONAL ACHIEVEMENTS")
+        career_sections.setdefault(section, []).append(item.statement)
+    result = ai.tailor(payload.resume_text, payload.jd_text, payload.confirmed_facts, payload.bullet_limit, payload.focus)
+    additions = []
+    if statements:
+        additions.append("SELECTED PROJECT CONTRIBUTIONS\n" + "\n".join("- " + s for s in statements))
+    for heading, facts in career_sections.items():
+        unique = [s for s in facts if s.casefold() not in result.tailored.casefold()]
+        if unique:
+            additions.append(heading + "\n" + "\n".join("- " + s for s in unique))
+    text = result.tailored + ("\n\n" + "\n\n".join(additions) if additions else "")
+    return result.model_copy(update={"tailored": text, "added_phrases": statements + [s for facts in career_sections.values() for s in facts if s.casefold() not in result.tailored.casefold()], "citations": citations})
+
 
 
 @router.post("/ai/cover-letter", response_model=schemas.GeneratedText)

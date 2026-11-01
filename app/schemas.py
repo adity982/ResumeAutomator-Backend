@@ -97,6 +97,7 @@ class DocumentRead(ORMModel):
 
 
 class ExportRequest(BaseModel):
+    one_page: bool = True
     text: str = Field(min_length=1, max_length=50_000)
     template: Literal["standard", "modern", "executive", "minimalist", "creative"] = "standard"
     doc_type: Literal["resume", "cover_letter"] = "resume"
@@ -170,6 +171,9 @@ class BatchAnalysisItem(BaseModel):
 
 
 class TailorRequest(AnalysisRequest):
+    focus: Literal["balanced", "backend", "ai_rag", "new_grad"] = "balanced"
+    bullet_limit: int = Field(default=2, ge=1, le=4)
+    career_evidence_ids: list[int] = Field(default_factory=list, max_length=20)
     confirmed_facts: list[str] = Field(default_factory=list, max_length=100)
     evidence_ids: list[int] = Field(default_factory=list, max_length=20)
 

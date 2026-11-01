@@ -155,11 +155,16 @@ def analyze(resume_text: str, jd_text: str) -> AnalysisResult:
     )
 
 
-def tailor(resume_text: str, jd_text: str, confirmed_facts: list[str]) -> TailorResult:
-    # Checkboxes and keyword strings are not evidence of a personal achievement.
-    return TailorResult(original=resume_text, tailored=resume_text, added_phrases=[], warnings=[
-        "No unsupported keywords were added. Choose reviewed project evidence to propose cited bullets."
-    ])
+def tailor(resume_text: str, jd_text: str, confirmed_facts: list[str], bullet_limit: int = 2, focus: str = "balanced") -> TailorResult:
+    from .resume_tailoring import select_resume
+    text, omitted = select_resume(resume_text, jd_text, tokens, bullet_limit, focus)
+    warnings = ["Extractive draft: ranks existing bullets within entries, prioritizes listed skills and selects two relevant projects when their boundaries are clear. Preserves claim wording and dates. No new skills or metrics are invented.", "ATS readability is not a hiring score. Review relevance, dates and contact details before approval."]
+    if omitted:
+        warnings.append("Omitted lower-priority bullets (original remains available): " + " | ".join(omitted))
+    if text == resume_text.strip():
+        warnings.append("No safe selection change was found. Edit your source sections rather than adding unsupported keywords.")
+    return TailorResult(original=resume_text, tailored=text, added_phrases=[], warnings=warnings)
+
 
 
 def cover_letter(resume_text: str, jd_text: str, company: str, role: str) -> str:

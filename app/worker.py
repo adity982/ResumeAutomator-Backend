@@ -18,6 +18,11 @@ from .services.provenance import invalidate_source
 logger = logging.getLogger("resume_automator.worker")
 
 
+def lease_utc(value: dt.datetime) -> dt.datetime:
+    """SQLite returns naive UTC; PostgreSQL may return any session timezone."""
+    return value.replace(tzinfo=dt.timezone.utc) if value.tzinfo is None else value.astimezone(dt.timezone.utc)
+
+
 def run_once(session_factory=SessionLocal) -> bool:
     now = dt.datetime.now(dt.timezone.utc)
     with session_factory() as db:
@@ -59,7 +64,7 @@ def run_once(session_factory=SessionLocal) -> bool:
         new_vectors = iter(embeddings.embed([c["content"] for c in changed]) if changed else [])
         with session_factory() as db:
             job = db.get(models.IngestionJob, job_id)
-            if not job or job.status != "running" or job.lease_until.replace(tzinfo=dt.timezone.utc) != lease:
+            if not job or job.status != "running" or job.lease_until is None or lease_utc(job.lease_until) != lease:
                 return True
             source = db.get(models.PortfolioSource, source_id)
             db.query(models.EvidenceChunk).filter_by(source_id=source_id, user_uid=uid).delete()
@@ -78,7 +83,7 @@ def run_once(session_factory=SessionLocal) -> bool:
         logger.exception("ingestion_failed job_id=%s", job_id)
         with session_factory() as db:
             job = db.get(models.IngestionJob, job_id)
-            if job and job.status == "running" and job.lease_until.replace(tzinfo=dt.timezone.utc) == lease:
+            if job and job.status == "running" and job.lease_until is not None and lease_utc(job.lease_until) == lease:
                 retry = job.attempts < 3
                 job.status = "queued" if retry else "failed"
                 job.error = "Import failed; an automatic retry is scheduled." if retry else "Import failed after three attempts. Check worker configuration and retry this source."

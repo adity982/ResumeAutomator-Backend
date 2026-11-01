@@ -16,6 +16,7 @@ def _as_bool(value: str | None, default: bool = False) -> bool:
 
 @dataclass(frozen=True)
 class Settings:
+    repository_imports_enabled: bool = _as_bool(os.getenv("REPOSITORY_IMPORTS_ENABLED"), True)
     app_env: str = os.getenv("APP_ENV", "development").lower()
     database_url: str = os.getenv("DATABASE_URL", "sqlite:///./resume_app.db")
     auth_mode: str = os.getenv("AUTH_MODE", "firebase").lower()
@@ -32,6 +33,7 @@ class Settings:
     docs_enabled: bool = _as_bool(os.getenv("DOCS_ENABLED"), True)
     embedding_provider: str = os.getenv("EMBEDDING_PROVIDER", "lexical").lower()
     embedding_model: str = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
+    embedding_batch_size: int = int(os.getenv("EMBEDDING_BATCH_SIZE", "8"))
     model_cache_dir: str = os.getenv("MODEL_CACHE_DIR", ".cache/models")
     github_token: str = os.getenv("GITHUB_PUBLIC_TOKEN", "")
     github_client_id: str = os.getenv("GITHUB_APP_CLIENT_ID", "")
@@ -51,10 +53,14 @@ class Settings:
             raise RuntimeError("AUTH_MODE must be 'firebase' or 'development'.")
         if self.app_env == "production" and self.auth_mode == "development":
             raise RuntimeError("Development authentication is forbidden in production.")
+        if self.app_env == "production" and not self.database_url.startswith(("postgres://", "postgresql://", "postgresql+psycopg://")):
+            raise RuntimeError("Production requires durable PostgreSQL; local SQLite is not allowed.")
         if self.auth_mode == "firebase" and not self.firebase_project_id:
             raise RuntimeError("FIREBASE_PROJECT_ID is required when AUTH_MODE=firebase.")
         if self.embedding_provider not in {"lexical", "fastembed"}:
             raise RuntimeError("EMBEDDING_PROVIDER must be lexical or fastembed.")
+        if not 1 <= self.embedding_batch_size <= 64:
+            raise RuntimeError("EMBEDDING_BATCH_SIZE must be between 1 and 64.")
 
 
 settings = Settings()

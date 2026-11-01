@@ -50,6 +50,8 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(health.router)
+    from app.routers import profiles
+    app.include_router(profiles.router)
     app.include_router(core.router)
     app.include_router(workflows.router)
     app.include_router(portfolio.router)

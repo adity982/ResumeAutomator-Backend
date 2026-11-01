@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from .. import models, portfolio_schemas as schemas
 from ..auth import get_current_user
+from ..config import settings
 from ..database import get_db
 from ..deps import ensure_user, owned, verify_optional_owner
 from ..schemas import AuthUser
@@ -26,6 +27,8 @@ def source_read(source):
 
 @router.post("/sources/preview", status_code=201)
 def preview_source(payload: schemas.SourcePreview, db: Session = Depends(get_db), auth: AuthUser = Depends(get_current_user)):
+    if not settings.repository_imports_enabled:
+        raise HTTPException(503, "Repository imports are unavailable in this limited hosted pilot. Resume and profile evidence tools remain available.")
     ensure_user(db, auth)
     if db.query(models.PortfolioSource).filter_by(user_uid=auth.uid).count() >= 20:
         raise HTTPException(409, "Keep up to 20 source snapshots. Remove an older source before importing another.")
@@ -59,6 +62,8 @@ def list_sources(db: Session = Depends(get_db), auth: AuthUser = Depends(get_cur
 
 @router.post("/sources/{source_id}/import", status_code=202)
 def import_source(source_id: int, payload: schemas.SourceImport, db: Session = Depends(get_db), auth: AuthUser = Depends(get_current_user)):
+    if not settings.repository_imports_enabled:
+        raise HTTPException(503, "Repository imports are unavailable in this limited hosted pilot. Resume and profile evidence tools remain available.")
     source = owned(db, models.PortfolioSource, source_id, auth)
     paths = list(dict.fromkeys(payload.paths))
     if not set(paths) <= {f["path"] for f in source.files}:
@@ -250,4 +255,4 @@ def export_account(db: Session = Depends(get_db), auth: AuthUser = Depends(get_c
 
 @router.get("/capabilities")
 def capabilities():
-    return {"embedding_provider": embeddings.settings.embedding_provider, "embedding_version": embeddings.version(), "private_github": github_connection.configured(), "linkedin_automation": False, "generation": "extractive-reviewed-statements", "source_limit": 20}
+    return {"embedding_provider": embeddings.settings.embedding_provider, "embedding_version": embeddings.version(), "private_github": github_connection.configured(), "linkedin_automation": False, "generation": "extractive-reviewed-statements", "source_limit": 20, "repository_imports_enabled": settings.repository_imports_enabled, "release_mode": "full-workspace" if settings.repository_imports_enabled else "limited-pilot"}
