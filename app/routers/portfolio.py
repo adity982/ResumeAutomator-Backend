@@ -245,7 +245,8 @@ def pilot_summary(db: Session = Depends(get_db), auth: AuthUser = Depends(get_cu
 
 @router.get("/account/export")
 def export_account(db: Session = Depends(get_db), auth: AuthUser = Depends(get_current_user)):
-    tables = [models.SavedJob, models.DocumentVersion, models.AnalysisRecord, models.Application, models.ApplicationEvent, models.InterviewSession, models.OutreachKit, models.SavedSearch, models.CareerEvidence, models.FollowUpTask, models.PortfolioSource, models.EvidenceChunk, models.IngestionJob, models.RetrievalRun, models.Contact, models.PilotFeedback, models.WorkspaceDraft]
+    from ..portfolio_models import LinkedInProfile
+    tables = [LinkedInProfile, models.SavedJob, models.DocumentVersion, models.AnalysisRecord, models.Application, models.ApplicationEvent, models.InterviewSession, models.OutreachKit, models.SavedSearch, models.CareerEvidence, models.FollowUpTask, models.PortfolioSource, models.EvidenceChunk, models.IngestionJob, models.RetrievalRun, models.Contact, models.PilotFeedback, models.WorkspaceDraft]
     result = {}
     for table in tables:
         rows = db.query(table).filter_by(user_uid=auth.uid).all()

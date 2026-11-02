@@ -16,6 +16,10 @@ def _as_bool(value: str | None, default: bool = False) -> bool:
 
 @dataclass(frozen=True)
 class Settings:
+    linkedin_client_id: str = os.getenv("LINKEDIN_CLIENT_ID", "")
+    linkedin_client_secret: str = os.getenv("LINKEDIN_CLIENT_SECRET", "")
+    linkedin_redirect_uri: str = os.getenv("LINKEDIN_REDIRECT_URI", "")
+    linkedin_frontend_origin: str = os.getenv("LINKEDIN_FRONTEND_ORIGIN", "")
     repository_imports_enabled: bool = _as_bool(os.getenv("REPOSITORY_IMPORTS_ENABLED"), True)
     app_env: str = os.getenv("APP_ENV", "development").lower()
     database_url: str = os.getenv("DATABASE_URL", "sqlite:///./resume_app.db")

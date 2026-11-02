@@ -134,3 +134,18 @@ class GitHubAuthorization(Base):
     user_uid = Column(String(128), ForeignKey("users.uid", ondelete="CASCADE"), nullable=False, unique=True)
     verifier_ciphertext = Column(Text, nullable=False)
     expires_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class LinkedInAuthorization(Base):
+    __tablename__ = "linkedin_authorizations"
+    state_hash = Column(String(64), primary_key=True)
+    user_uid = Column(String(128), ForeignKey("users.uid", ondelete="CASCADE"), nullable=False, unique=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class LinkedInProfile(Base):
+    __tablename__ = "linkedin_profiles"
+    user_uid = Column(String(128), ForeignKey("users.uid", ondelete="CASCADE"), primary_key=True)
+    subject = Column(String(255), nullable=False)
+    name = Column(String(240), nullable=False)
+    connected_at = Column(DateTime(timezone=True), nullable=False)
