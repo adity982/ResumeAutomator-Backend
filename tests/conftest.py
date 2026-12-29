@@ -4,6 +4,7 @@ os.environ["APP_ENV"] = "test"
 os.environ["AUTH_MODE"] = "development"
 os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL", "sqlite://")
 os.environ["EMBEDDING_PROVIDER"] = "lexical"
+os.environ["FEED_SYNC_ENABLED"] = "false"  # Tests never contact employer boards.
 os.environ["RATE_LIMIT_PER_MINUTE"] = "1000"
 
 import pytest

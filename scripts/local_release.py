@@ -110,7 +110,7 @@ def prepare(extension):
 def serve():
     c = load()
     with connection(c, "resume_local") as db:
-        if db.execute("SELECT version_num FROM alembic_version").fetchone()[0] != "0006_linkedin":
+        if db.execute("SELECT version_num FROM alembic_version").fetchone()[0] != "0007_job_feed":
             raise RuntimeError("Prepare the release schema before starting local services.")
     env = environment(c)
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
