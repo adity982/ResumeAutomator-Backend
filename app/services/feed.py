@@ -1,0 +1,222 @@
+"""Refresh shared postings and rank them for one user with visible reasons."""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import logging
+from threading import Lock
+
+import httpx
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import defer
+
+from .. import models
+from ..database import SessionLocal
+from . import job_boards
+
+logger = logging.getLogger("resume_automator.feed")
+REFRESH_EVERY = dt.timedelta(hours=6)
+RETRY_AFTER = dt.timedelta(hours=1)
+LEASE = dt.timedelta(minutes=10)
+TRUST_FOR = dt.timedelta(days=7)
+KEEP_CLOSED = dt.timedelta(days=180)
+_running = Lock()
+
+
+def now_utc() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def utc(value: dt.datetime | None) -> dt.datetime | None:
+    if value is None:
+        return None
+    return value.replace(tzinfo=dt.timezone.utc) if value.tzinfo is None else value.astimezone(dt.timezone.utc)
+
+
+def fingerprint(posting: dict) -> str:
+    return hashlib.sha256(f"{posting['title']}|{posting['location']}".lower().encode()).hexdigest()
+
+
+def register_boards(db) -> None:
+    known = {key for (key,) in db.query(models.JobBoardSync.key)}
+    for key in job_boards.BOARDS.keys() - known:
+        db.add(models.JobBoardSync(key=key, status="pending", next_due_at=now_utc(), error=""))
+    try:
+        db.commit()
+    except IntegrityError:  # Another process registered them first.
+        db.rollback()
+
+
+def has_due_boards(db) -> bool:
+    known = db.query(models.JobBoardSync).filter(models.JobBoardSync.key.in_(job_boards.BOARDS))
+    return known.count() < len(job_boards.BOARDS) or known.filter(models.JobBoardSync.next_due_at <= now_utc()).first() is not None
+
+
+def claim_board(db) -> str | None:
+    """Atomically lease one due board, so parallel API instances never fetch it twice."""
+    for (key,) in db.query(models.JobBoardSync.key).filter(models.JobBoardSync.key.in_(job_boards.BOARDS), models.JobBoardSync.next_due_at <= now_utc()).order_by(models.JobBoardSync.next_due_at, models.JobBoardSync.key).all():
+        moment = now_utc()
+        claimed = db.query(models.JobBoardSync).filter(models.JobBoardSync.key == key, models.JobBoardSync.next_due_at <= moment).update({"status": "running", "next_due_at": moment + LEASE}, synchronize_session=False)
+        db.commit()
+        if claimed:
+            return key
+    return None
+
+
+def store_board(db, key: str, postings: list[dict]) -> None:
+    moment = now_utc()
+    # A board's first load is a backlog, not news: date it by publication, so it is not labelled new.
+    first_load = not db.query(models.JobBoardSync.key).filter(models.JobBoardSync.key == key, models.JobBoardSync.last_success_at.isnot(None)).first()
+    existing = {row.external_id: row for row in db.query(models.JobPosting).options(defer(models.JobPosting.description)).filter_by(board_key=key)}
+    current = {posting["external_id"] for posting in postings}
+    seen = set()
+    for posting in postings:
+        if posting["external_id"] in seen:
+            continue
+        seen.add(posting["external_id"])
+        row = existing.get(posting["external_id"])
+        if row is None:
+            row = models.JobPosting(board_key=key, external_id=posting["external_id"], company=job_boards.BOARDS[key], first_seen_at=(posting["posted_at"] or moment) if first_load else moment, content_hash="")
+            db.add(row)
+        if row.content_hash != posting["content_hash"] or row.closed_at is not None:
+            for name in ("title", "location", "cities", "remote", "in_india", "url", "content_hash"):
+                setattr(row, name, posting[name])
+            for name, value in job_boards.details(posting).items():
+                setattr(row, name, value)
+            row.fingerprint = fingerprint(posting)
+        row.posted_at, row.last_seen_at, row.closed_at = posting["posted_at"], moment, None
+        # Same title and location, new ID, after the earlier listing disappeared.
+        # Listings that are open together may be separate vacancies, so they do not count.
+        if row.id is None:
+            earlier = [utc(old.reposted_from) or utc(old.posted_at) or utc(old.first_seen_at) for old in existing.values()
+                       if old.fingerprint == row.fingerprint and (old.closed_at is not None or old.external_id not in current)]
+            if earlier:
+                row.reposted_from = min(earlier)
+    for row in existing.values():
+        if row.external_id not in seen and row.closed_at is None:
+            row.closed_at, row.description, row.content_hash = moment, "", ""
+    db.query(models.JobPosting).filter(models.JobPosting.board_key == key, models.JobPosting.closed_at < moment - KEEP_CLOSED).delete(synchronize_session=False)
+
+
+def refresh(session_factory=SessionLocal, fetch=job_boards.fetch_board, limit: int | None = None) -> dict:
+    """Process due boards one at a time. A failed board keeps its previous postings."""
+    result = {"updated": 0, "failed": 0}
+    if not _running.acquire(blocking=False):
+        return result
+    try:
+        with session_factory() as db:
+            register_boards(db)
+        headers = {"User-Agent": "ResumeAutomator/1.0 (public job board reader)", "Accept": "application/json"}
+        with httpx.Client(timeout=httpx.Timeout(30, connect=8), headers=headers, follow_redirects=False) as client:
+            while limit is None or sum(result.values()) < limit:
+                with session_factory() as db:
+                    key = claim_board(db)
+                if key is None:
+                    return result
+                error = ""
+                try:
+                    postings = fetch(key, client)
+                    with session_factory() as db:
+                        store_board(db, key, postings)
+                        db.commit()
+                except job_boards.BoardError as exc:
+                    error = str(exc)[:240]
+                except Exception:
+                    logger.exception("feed_board_failed key=%s", key)
+                    error = "The board could not be processed."
+                with session_factory() as db:
+                    values = {"status": "failed" if error else "ready", "error": error, "next_due_at": now_utc() + (RETRY_AFTER if error else REFRESH_EVERY)}
+                    if not error:
+                        values["last_success_at"] = now_utc()
+                    db.query(models.JobBoardSync).filter_by(key=key).update(values)
+                    db.commit()
+                result["failed" if error else "updated"] += 1
+        return result
+    finally:
+        _running.release()
+
+
+def sync_status(db) -> dict:
+    rows = db.query(models.JobBoardSync).filter(models.JobBoardSync.key.in_(job_boards.BOARDS)).all()
+    successes = [utc(row.last_success_at) for row in rows if row.last_success_at]
+    return {
+        "refreshing": _running.locked() or any(row.status == "running" and utc(row.next_due_at) > now_utc() for row in rows),
+        "boards_total": len(job_boards.BOARDS),
+        "boards_checked": len(successes),
+        "boards_failing": sum(row.status == "failed" for row in rows),
+        "last_checked_at": max(successes) if successes else None,
+    }
+
+
+def user_proof(db, uid: str, listed: list[str]) -> dict[str, dict]:
+    """Where each skill is shown. Reviewed project evidence outranks a self-listed skill."""
+    proof: dict[str, dict] = {}
+
+    def add(text, kind, label, url=""):
+        for skill in job_boards.find_skills(text):
+            proof.setdefault(skill, {"kind": kind, "label": label, "url": url})
+
+    chunks = db.query(models.EvidenceChunk.approved_statement, models.EvidenceChunk.source_url, models.PortfolioSource.repository).join(models.PortfolioSource, models.PortfolioSource.id == models.EvidenceChunk.source_id).filter(models.EvidenceChunk.user_uid == uid, models.PortfolioSource.user_uid == uid, models.EvidenceChunk.review_status == "approved", models.PortfolioSource.status == "ready").order_by(models.EvidenceChunk.id).limit(500)
+    for statement, url, repository in chunks:
+        add(statement, "project", repository, url)
+    for item in db.query(models.CareerEvidence).filter_by(user_uid=uid, verified=True).order_by(models.CareerEvidence.id).limit(200):
+        add(" , ".join([item.title, item.statement, *(item.tags or [])]), "achievement", item.title)
+    resume = db.query(models.DocumentVersion).filter_by(user_uid=uid, kind="resume").order_by(models.DocumentVersion.approved.desc(), models.DocumentVersion.id.desc()).first()
+    if resume:
+        add(resume.content, "resume", resume.title)
+    for skill in listed:
+        proof.setdefault(job_boards.canonical_skill(skill), {"kind": "listed", "label": "Your feed settings", "url": ""})
+    return proof
+
+
+def _wanted(posting, prefs: dict) -> bool:
+    cities = set(prefs["locations"])
+    here = posting.in_india and (not cities or not posting.cities or bool(cities & set(posting.cities)))
+    if posting.remote:
+        if not (prefs["include_remote"] or (here and posting.cities)):
+            return False
+    elif not here:
+        return False
+    levels = {"entry": {"intern", "entry", "unknown"}, "mid": {"entry", "mid", "unknown"}, "any": None}[prefs["experience"]]
+    if levels is not None and posting.level not in levels:
+        return False
+    title = posting.title.lower()
+    return not prefs["titles"] or any(all(word in title for word in wanted.lower().split()) for wanted in prefs["titles"])
+
+
+def build_feed(db, uid: str, prefs: dict, caught_up_at, sort: str, limit: int, offset: int) -> dict:
+    moment = now_utc()
+    actions = {posting_id: (state, job_id) for posting_id, state, job_id in db.query(models.FeedAction.posting_id, models.FeedAction.state, models.FeedAction.saved_job_id).filter_by(user_uid=uid)}
+    proof = user_proof(db, uid, prefs["skills"])
+    items, too_old, hidden = [], 0, 0
+    for posting in db.query(models.JobPosting).options(defer(models.JobPosting.description)).filter(models.JobPosting.closed_at.is_(None), models.JobPosting.last_seen_at > moment - TRUST_FOR):
+        if not _wanted(posting, prefs):
+            continue
+        state, saved_job_id = actions.get(posting.id, ("", None))
+        if state == "hidden":
+            hidden += 1
+            continue
+        posted = utc(posting.posted_at)
+        age = max(0, (moment - posted).days) if posted else None
+        if prefs["max_age_days"] and age is not None and age > prefs["max_age_days"]:
+            too_old += 1
+            continue
+        shown = [{"skill": skill, **proof[skill]} for skill in posting.skills if skill in proof]
+        missing = [skill for skill in posting.skills if skill not in proof]
+        coverage = len(shown) / max(len(posting.skills), 3)
+        rank = 60 * coverage + (max(0, 40 - age) if age is not None else 0) - (20 if posting.reposted_from else 0) - (30 if posting.remote and not posting.in_india else 0)
+        items.append((rank, posted, {
+            "id": posting.id, "title": posting.title, "company": posting.company, "location": posting.location, "url": posting.url,
+            "remote_unconfirmed": bool(posting.remote and not posting.in_india), "level": posting.level, "min_years": posting.min_years,
+            "posted_at": posted, "age_days": age, "reposted_from": utc(posting.reposted_from), "last_seen_at": utc(posting.last_seen_at),
+            "is_new": bool(caught_up_at and utc(posting.first_seen_at) > utc(caught_up_at)),
+            "shown_skills": shown, "missing_skills": missing, "saved_job_id": saved_job_id if state == "saved" else None,
+        }))
+    oldest = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    key = (lambda row: (row[1] or oldest, row[2]["id"])) if sort == "newest" else (lambda row: (row[0], row[1] or oldest, row[2]["id"]))
+    items.sort(key=key, reverse=True)
+    return {
+        "items": [item for _, _, item in items[offset:offset + limit]], "total": len(items),
+        "new_count": sum(item["is_new"] for _, _, item in items), "too_old_count": too_old, "hidden_count": hidden,
+        "known_skills": sorted(proof), "generated_at": moment,
+    }

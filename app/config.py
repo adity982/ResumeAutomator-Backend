@@ -21,6 +21,7 @@ class Settings:
     linkedin_redirect_uri: str = os.getenv("LINKEDIN_REDIRECT_URI", "")
     linkedin_frontend_origin: str = os.getenv("LINKEDIN_FRONTEND_ORIGIN", "")
     repository_imports_enabled: bool = _as_bool(os.getenv("REPOSITORY_IMPORTS_ENABLED"), True)
+    feed_sync_enabled: bool = _as_bool(os.getenv("FEED_SYNC_ENABLED"), True)
     app_env: str = os.getenv("APP_ENV", "development").lower()
     database_url: str = os.getenv("DATABASE_URL", "sqlite:///./resume_app.db")
     auth_mode: str = os.getenv("AUTH_MODE", "firebase").lower()

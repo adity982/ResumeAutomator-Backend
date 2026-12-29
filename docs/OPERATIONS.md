@@ -61,3 +61,12 @@ The frontend's `Application journey` workflow checks out the matching backend fe
 ## Release artifacts
 
 See RELEASE.md for the Render API/worker blueprint, actual-backup restore procedure, release probes, rollback, monitoring and retention configuration. See GITHUB-APP.md for selected private repository authorization. Private access remains unavailable until the operator supplies a registered App and encryption settings. Run scripts/release_preflight.py inside the intended production environment before traffic promotion.
+
+## Daily job feed
+
+The feed reads the public Greenhouse, Lever and Ashby boards listed in `app/services/job_boards.py`. It keeps software roles located in India, plus remote roles that name no country. No separate worker is needed: opening the feed refreshes boards last read more than six hours ago, one at a time, in the API process. A failed board keeps its previous postings and is retried after an hour. Postings that have not been confirmed for seven days are not shown.
+
+- `python -m app.refresh_feed` does the same work from any scheduler. It fetches only boards that are due.
+- `FEED_SYNC_ENABLED=false` stops all outbound feed requests. Existing postings stay readable until they reach the seven-day limit.
+- A full first load of 103 boards took about two minutes and peaked at 154 MB on a developer laptop (30 December 2026). Expect it to be slower on a small instance.
+- Experience level and skills come from text rules, so they can be wrong. A repost is flagged only when a listing disappears and an identical title and location returns with a new ID, so none appear until the feed has been running for a while.
