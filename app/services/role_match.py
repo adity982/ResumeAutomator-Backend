@@ -1,0 +1,142 @@
+"""Rank kinds of role against a list of skills, using what open postings actually ask for."""
+from __future__ import annotations
+
+import re
+from collections import Counter
+
+from sqlalchemy.orm import defer
+
+from .. import models
+from . import feed
+
+MIN_POSTINGS = 5  # Fewer postings say more about one employer than about the role.
+COMMON = 0.1  # Ignore skills that fewer than one in ten postings mention.
+ESSENTIAL = 0.75  # Asked for by this share of postings: without it, most applications fail.
+FRESH_DAYS = 60  # Matches the age at which the feed says to skip a posting.
+SHOWN_OPENINGS = 3
+
+# Postings list these as alternatives ("Java, Python or Go"), so any one of them meets the requirement.
+_ALTERNATIVES = {
+    "a programming language": ("Python", "Java", "Go", "C++", "C#", "Ruby", "PHP", "Scala", "Rust", "Kotlin", "Swift", "JavaScript", "TypeScript", "Node.js", ".NET"),
+    "a cloud platform": ("AWS", "Azure", "GCP"),
+    "a frontend framework": ("React", "Angular", "Vue", "Next.js"),
+    "a backend framework": ("Spring", "Django", "Flask", "FastAPI"),
+    "a SQL database": ("SQL", "PostgreSQL", "MySQL"),
+    "a NoSQL store": ("MongoDB", "Redis", "Cassandra", "Elasticsearch"),
+    "a dashboard tool": ("Tableau", "Power BI"),
+    "a machine learning framework": ("PyTorch", "TensorFlow"),
+    "a monitoring tool": ("Prometheus", "Grafana"),
+    "a browser testing tool": ("Selenium", "Playwright"),
+    "containers": ("Docker", "Kubernetes"),
+    "build pipelines": ("CI/CD", "Jenkins"),
+    "a mobile platform": ("Android", "iOS", "Flutter", "React Native"),
+}
+_GROUP_OF = {skill: group for group, skills in _ALTERNATIVES.items() for skill in skills}
+
+# The first matching pattern wins, so specific roles come before general ones.
+# The last item is the title filter to use in the daily feed.
+_ROLES = (
+    ("ml", "Machine learning and AI engineer", r"machine learning|\bml\b|\bmlops\b|\bai\b|\bllm\b|\bnlp\b|deep learning|computer vision|applied scientist|research scientist|research engineer", ["Machine learning", "ML", "AI", "Research engineer"]),
+    ("data-science", "Data scientist", r"data scien", ["Data scien"]),
+    ("data-analyst", "Data analyst", r"data analy|analytics engineer|business intelligence|\bbi\b", ["Data analy", "Analytics engineer", "Business intelligence"]),
+    ("data-engineer", "Data engineer", r"data engineer|data ?ops|data platform|data warehouse|\betl\b|big data|database", ["Data engineer", "Data platform", "DataOps", "Database"]),
+    ("security", "Security engineer", r"security|devsecops|\bsoc\b", ["Security", "DevSecOps"]),
+    ("devops", "DevOps and site reliability engineer", r"dev ?ops|\bsre\b|reliab?i?l?i?ty|infrastructure|cloud engineer|platform engineer|systems? engineer|production engineer", ["DevOps", "Reliability", "SRE", "Infrastructure", "Cloud engineer", "Platform engineer"]),
+    ("qa", "QA and test engineer", r"\bqa\b|\bsdet\b|quality|\btest(?:ing)?\b|automation engineer", ["QA", "SDET", "Quality", "Test"]),
+    ("mobile", "Mobile developer", r"android|\bios\b|mobile|flutter|react native", ["Android", "iOS", "Mobile", "Flutter"]),
+    ("full-stack", "Full stack developer", r"full[- ]?stack", ["Full stack", "Full-stack", "Fullstack"]),
+    ("frontend", "Frontend developer", r"front[- ]?end|\bui\b|\bweb (?:developer|engineer)|\breact\b", ["Frontend", "Front end", "Front-end", "UI", "Web developer"]),
+    ("backend", "Backend developer", r"back[- ]?end|\bapi\b|\bjava\b|\bpython\b|\bgolang\b|node\.?js", ["Backend", "Back end", "Back-end"]),
+    ("support", "Support and solutions engineer", r"support|solutions?|customer|forward deployed|technical services", ["Support", "Solution", "Customer"]),
+    ("software", "Software engineer (general)", r"software|\bsde\b|\bswe\b|developer|programmer|member of technical staff|\bmts\b|^(?:\w+ )?engineer(?: i{1,3})?$", ["Software", "SDE", "Developer"]),
+)
+_PATTERNS = tuple((key, re.compile(pattern, re.I)) for key, _, pattern, _ in _ROLES)
+_LEVELS = {"entry": {"intern", "entry", "unknown"}, "mid": {"entry", "mid", "unknown"}, "any": None}
+
+
+def role_for(title: str) -> str | None:
+    return next((key for key, pattern in _PATTERNS if pattern.search(title)), None)
+
+
+def strength(match: int) -> str:
+    return "strong" if match >= 60 else "partial" if match >= 40 else "low"
+
+
+def requirements(skills: list[str]) -> dict[str, set[str]]:
+    """Group a posting's skills into separate requirements, each met by any skill in its set."""
+    result: dict[str, set[str]] = {}
+    for skill in skills:
+        result.setdefault(_GROUP_OF.get(skill, skill), set()).add(skill)
+    return result
+
+
+def coverage(skills: list[str], have: set[str]) -> float:
+    needs = requirements(skills).values()
+    # Meeting the only requirement a posting mentions is weak evidence, so assume at least three.
+    return sum(bool(options & have) for options in needs) / max(len(needs), 3)
+
+
+def rank_roles(db, skills: list[str], experience: str) -> dict:
+    """Match is the geometric mean of two shares, so a role must both want these skills and use them.
+
+    needs_met: the average share of each open posting's requirements that the skills meet.
+    skills_used: how often postings for this role ask for each skill, next to the role that asks for it most.
+    Without the second, broad roles that want a little SQL and Python would suit every developer.
+    """
+    moment, have, levels = feed.now_utc(), set(skills), _LEVELS[experience]
+    groups: dict[str, list] = {}
+    query = db.query(models.JobPosting).options(defer(models.JobPosting.description))
+    for posting in query.filter(models.JobPosting.closed_at.is_(None), models.JobPosting.last_seen_at > moment - feed.TRUST_FOR):
+        role = role_for(posting.title)
+        if role:
+            groups.setdefault(role, []).append(posting)
+    described_by = {key: [posting for posting in postings if posting.skills] for key, postings in groups.items()}
+    described_by = {key: postings for key, postings in described_by.items() if len(postings) >= MIN_POSTINGS}
+    asks = {key: Counter(skill for posting in postings for skill in posting.skills) for key, postings in described_by.items()}
+    # Adding MIN_POSTINGS stops a role with few postings from looking like the main user of a skill.
+    rate = {skill: {key: asks[key][skill] / (len(postings) + MIN_POSTINGS) for key, postings in described_by.items()} for skill in have}
+    known = [by_role for by_role in rate.values() if any(by_role.values())]
+    result = []
+    for key, name, _, titles in _ROLES:
+        described = described_by.get(key)
+        if not described:
+            continue
+        needs_met = sum(coverage(posting.skills, have) for posting in described) / len(described)
+        skills_used = sum(by_role[key] / max(by_role.values()) for by_role in known) / len(known) if known else 0
+        met, unmet, options = Counter(), Counter(), {}
+        for posting in described:
+            for need, wanted in requirements(posting.skills).items():
+                (met if wanted & have else unmet)[need] += 1
+                options.setdefault(need, Counter()).update(wanted)
+        essential = [need for need, count in unmet.items() if need not in met and count / len(described) >= ESSENTIAL]
+        match = round(100 * (needs_met * skills_used) ** 0.5 * 0.7 ** len(essential))
+        if match == 0:
+            continue
+        openings = []
+        for posting in groups[key]:
+            posted = feed.utc(posting.posted_at)
+            age = max(0, (moment - posted).days) if posted else None
+            if (levels is not None and posting.level not in levels) or (age is not None and age > FRESH_DAYS):
+                continue
+            order = (coverage(posting.skills, have), -(age if age is not None else FRESH_DAYS), posting.id)
+            openings.append((order, {
+                "id": posting.id, "title": posting.title, "company": posting.company, "location": posting.location,
+                "url": posting.url, "age_days": age, "remote_unconfirmed": bool(posting.remote and not posting.in_india),
+            }))
+        openings.sort(key=lambda row: row[0], reverse=True)
+
+        def label(need: str) -> str:
+            """Name the most requested options, since "a cloud platform" alone gives nothing to learn."""
+            return " or ".join(skill for skill, _ in options[need].most_common(2)) if need in _ALTERNATIVES else need
+
+        def common(counts: Counter, limit: int) -> list[dict]:
+            return [{"skill": label(need), "percent": round(100 * count / len(described))} for need, count in counts.most_common(limit) if count / len(described) >= COMMON]
+
+        asked = {skill for counts in options.values() for skill in counts}
+        result.append({
+            "key": key, "name": name, "match": match, "strength": strength(match), "needs_met": round(100 * needs_met), "skills_used": round(100 * skills_used), "postings": len(described),
+            "have": [skill for skill in skills if skill in asked][:10], "missing": common(unmet, 4), "essential_missing": [label(need) for need in essential],
+            "open_count": len(openings), "openings": [row for _, row in openings[:SHOWN_OPENINGS]], "feed_titles": titles,
+        })
+    result.sort(key=lambda role: (role["match"], role["open_count"]), reverse=True)
+    return {"roles": result, "postings": sum(len(postings) for postings in described_by.values()), "fresh_days": FRESH_DAYS}

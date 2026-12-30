@@ -45,6 +45,7 @@ Run `python -m app.worker` in a second terminal with the same environment and da
 | Applications | `/api/v1/applications`, `/applications/{id}/events`, `/applications/{id}/package` |
 | Documents | `/api/v1/resumes/parse`, `/documents`, `/documents/export` |
 | Contacts/outreach | `/api/v1/contacts`, `/outreach` with editable drafts and manual delivery status |
+| Roles for a resume (public) | `/api/v1/roles/resume-skills`, `/roles/match` |
 | Practice/feedback | `/api/v1/interviews`, `/pilot/feedback`, `/pilot/summary` |
 | Privacy | `/api/v1/account/export`, `DELETE /api/v1/account` |
 | Operations | `/health/live`, `/health/ready`, `/metrics`, `/api/v1/capabilities` |
@@ -63,6 +64,6 @@ The versioned evaluation fixture contains 60 synthetic relevance queries, includ
 
 ## Privacy and retention
 
-Uploaded PDF bytes are not retained by the parsing route. Saved text, workspace drafts, public source excerpts, reviewed claims, contacts, answers and feedback are persisted until deleted. Resume drafts are not written to browser local storage. Users can export account data, forget progress and remove sources. Deleting application data does not delete the Google/Firebase sign-in identity. Hashed usage windows expire within 24 hours; operators must separately document log and backup retention.
+Uploaded PDF bytes are not retained by the parsing route. The public role-matching routes keep nothing: the PDF is read in memory and only the skills found are returned. A match score compares skills with open postings; it is not a chance of being hired. Saved text, workspace drafts, public source excerpts, reviewed claims, contacts, answers and feedback are persisted until deleted. Resume drafts are not written to browser local storage. Users can export account data, forget progress and remove sources. Deleting application data does not delete the Google/Firebase sign-in identity. Hashed usage windows expire within 24 hours; operators must separately document log and backup retention.
 
 Optional Groq cover-letter polishing sends its supplied draft to Groq when configured. The flagship project-selection/drafting path uses local retrieval and exact reviewed statements, without an external generation API charge. User review remains necessary; retrieval and keyword checks cannot independently prove personal authorship or semantic truth.
