@@ -67,6 +67,13 @@ def test_names_the_must_have_that_lowers_a_score(client):
     assert roles["mobile"]["essential_missing"] == ["Android"]
 
 
+def test_never_lists_a_skill_the_person_has_as_missing(client):
+    bodies = ["Python services.", "Java services.", "Java and Kotlin services."] * 4
+    store(*[greenhouse(id=n, title=f"Backend Developer {n}", body=body) for n, body in enumerate(bodies)])
+    role = match(client, ["Python"])["roles"][0]
+    assert role["have"] == ["Python"] and role["missing"] == [{"skill": "Java or Kotlin", "percent": 67}]
+
+
 def test_counts_only_recent_openings_at_the_chosen_level(client):
     seed(level="Senior ")
     entry = match(client, ["Java"])["roles"][0]
