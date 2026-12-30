@@ -184,7 +184,57 @@ def _wanted(posting, prefs: dict) -> bool:
     return not prefs["titles"] or any(all(word in title for word in wanted.lower().split()) for wanted in prefs["titles"])
 
 
-def build_feed(db, uid: str, prefs: dict, caught_up_at, sort: str, limit: int, offset: int) -> dict:
+def judge(posting, shown: list[dict], age: int | None, first_listed_days: int | None, experience: str) -> dict | None:
+    """Suggest where to spend effort. Every input is returned as a reason, so the user can disagree."""
+    if not posting.skills:
+        return None  # Nothing to compare; a guess would look like advice.
+    total, have = len(posting.skills), len(shown)
+    proven = sum(entry["kind"] != "listed" for entry in shown)
+    reasons, poor, weak = [], 0, 0
+
+    def add(good: bool, text: str) -> None:
+        reasons.append({"good": good, "text": text})
+
+    noun = "skill" if total == 1 else "skills"
+    if have == 0:
+        poor += 1
+        add(False, f"None of the {total} {noun} it mentions are in your evidence or list" if total > 1 else "The one skill it mentions is not in your evidence or list")
+    else:
+        good = have / total >= 0.5
+        weak += not good
+        add(good, f"You have {have} of the {total} {noun} it mentions")
+        if proven == 0:
+            weak += 1
+            add(False, "None of those have proof in your workspace yet")
+    if age is None:
+        weak += 1
+        add(False, "The posting date is unknown")
+    elif age > 60:
+        poor += 1
+        add(False, f"Posted {age} days ago")
+    else:
+        weak += age > 21
+        add(age <= 21, "Posted today" if age == 0 else f"Posted {age} day{'s' if age > 1 else ''} ago")
+    if first_listed_days is not None:
+        if first_listed_days > 90:
+            poor += 1
+        else:
+            weak += 1
+        add(False, f"Reposted, first listed {first_listed_days} days ago")
+    comfortable = {"entry": 1, "mid": 4, "any": None}[experience]
+    if posting.min_years is not None and comfortable is not None and posting.min_years > comfortable:
+        weak += 1
+        add(False, f"Asks for {posting.min_years}+ years")
+    if posting.remote and not posting.in_india:
+        weak += 1
+        add(False, "It does not say whether it accepts India")
+    return {"call": "skip" if poor else "stretch" if weak else "apply", "reasons": reasons}
+
+
+CALLS = ("apply", "stretch", "skip")
+
+
+def build_feed(db, uid: str, prefs: dict, caught_up_at, sort: str, limit: int, offset: int, call: str = "") -> dict:
     moment = now_utc()
     actions = {posting_id: (state, job_id) for posting_id, state, job_id in db.query(models.FeedAction.posting_id, models.FeedAction.state, models.FeedAction.saved_job_id).filter_by(user_uid=uid)}
     proof = user_proof(db, uid, prefs["skills"])
@@ -205,18 +255,27 @@ def build_feed(db, uid: str, prefs: dict, caught_up_at, sort: str, limit: int, o
         missing = [skill for skill in posting.skills if skill not in proof]
         coverage = len(shown) / max(len(posting.skills), 3)
         rank = 60 * coverage + (max(0, 40 - age) if age is not None else 0) - (20 if posting.reposted_from else 0) - (30 if posting.remote and not posting.in_india else 0)
+        reposted = utc(posting.reposted_from)
+        verdict = judge(posting, shown, age, max(0, (moment - reposted).days) if reposted else None, prefs["experience"]) if proof else None
         items.append((rank, posted, {
+            "verdict": verdict,
             "id": posting.id, "title": posting.title, "company": posting.company, "location": posting.location, "url": posting.url,
             "remote_unconfirmed": bool(posting.remote and not posting.in_india), "level": posting.level, "min_years": posting.min_years,
-            "posted_at": posted, "age_days": age, "reposted_from": utc(posting.reposted_from), "last_seen_at": utc(posting.last_seen_at),
+            "posted_at": posted, "age_days": age, "reposted_from": reposted, "last_seen_at": utc(posting.last_seen_at),
             "is_new": bool(caught_up_at and utc(posting.first_seen_at) > utc(caught_up_at)),
             "shown_skills": shown, "missing_skills": missing, "saved_job_id": saved_job_id if state == "saved" else None,
         }))
+    new_count = sum(item["is_new"] for _, _, item in items)
+    calls = {name: sum(bool(item["verdict"]) and item["verdict"]["call"] == name for _, _, item in items) for name in CALLS}
+    if call:
+        items = [row for row in items if row[2]["verdict"] and row[2]["verdict"]["call"] == call]
+    # A role called "skip" never outranks one worth applying to.
+    tier = {"apply": 2, "stretch": 1, "skip": 0}
     oldest = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
-    key = (lambda row: (row[1] or oldest, row[2]["id"])) if sort == "newest" else (lambda row: (row[0], row[1] or oldest, row[2]["id"]))
+    key = (lambda row: (row[1] or oldest, row[2]["id"])) if sort == "newest" else (lambda row: (tier[row[2]["verdict"]["call"]] if row[2]["verdict"] else 1, row[0], row[1] or oldest, row[2]["id"]))
     items.sort(key=key, reverse=True)
     return {
         "items": [item for _, _, item in items[offset:offset + limit]], "total": len(items),
-        "new_count": sum(item["is_new"] for _, _, item in items), "too_old_count": too_old, "hidden_count": hidden,
+        "new_count": new_count, "calls": calls, "too_old_count": too_old, "hidden_count": hidden,
         "known_skills": sorted(proof), "generated_at": moment,
     }
