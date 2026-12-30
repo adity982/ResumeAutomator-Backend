@@ -59,10 +59,10 @@ def _lock_user(db: Session, auth: schemas.AuthUser) -> None:
 
 
 @router.get("")
-def read_feed(sort: Literal["best", "newest"] = "best", limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0), db: Session = Depends(get_db), auth: schemas.AuthUser = Depends(get_current_user)):
+def read_feed(sort: Literal["best", "newest"] = "best", call: Literal["", "apply", "stretch", "skip"] = "", limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0), db: Session = Depends(get_db), auth: schemas.AuthUser = Depends(get_current_user)):
     saved = db.get(models.FeedPreference, auth.uid)
     prefs = Preferences(**(saved.data if saved else {})).model_dump()
-    result = feed.build_feed(db, auth.uid, prefs, saved.caught_up_at if saved else None, sort, limit, offset)
+    result = feed.build_feed(db, auth.uid, prefs, saved.caught_up_at if saved else None, sort, limit, offset, call)
     return {**result, "preferences": prefs, "configured": saved is not None, "cities": list(job_boards.CITIES), "sync": {**feed.sync_status(db), "enabled": settings.feed_sync_enabled}}
 
 

@@ -10,7 +10,7 @@ from .. import models, schemas
 from ..auth import get_current_user
 from ..database import get_db
 from ..deps import ensure_user, owned, verify_optional_owner
-from ..services import ai
+from ..services import ai, insights
 from .core import _hash
 
 
@@ -345,3 +345,8 @@ def analytics_summary(
         interview_conversion_rate=round(100 * interviewed / applied, 1) if applied else None,
         sample_size=len(analyses),
     )
+
+
+@router.get("/analytics/insights")
+def analytics_insights(db: Session = Depends(get_db), auth: schemas.AuthUser = Depends(get_current_user)):
+    return insights.build_insights(db, auth.uid)

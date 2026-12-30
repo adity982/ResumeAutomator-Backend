@@ -197,3 +197,33 @@ def test_unconfirmed_postings_drop_out_and_refresh_can_be_disabled(client, auth_
     result = read(client, auth_headers)
     assert result["total"] == 0 and result["sync"]["enabled"] is False
     assert client.post("/api/v1/feed/refresh", headers=auth_headers).json() == {"started": False}
+
+
+@pytest.mark.parametrize("kinds,skills,age,reposted,years,call", [
+    (["project", "resume"], 3, 2, None, 1, "apply"),
+    (["listed", "listed"], 3, 2, None, None, "stretch"),  # Matches, but nothing backs them up.
+    (["project"], 3, 2, None, None, "stretch"),
+    (["project", "resume"], 3, None, None, None, "stretch"),
+    (["project", "resume"], 3, 2, None, 3, "stretch"),
+    (["project", "resume"], 3, 2, 30, None, "stretch"),
+    (["project", "resume"], 3, 2, 200, None, "skip"),
+    (["project", "resume"], 3, 90, None, None, "skip"),
+    ([], 3, 2, None, None, "skip"),
+])
+def test_verdict_rules(kinds, skills, age, reposted, years, call):
+    posting = models.JobPosting(skills=["a", "b", "c"][:skills], min_years=years, remote=False, in_india=True)
+    result = feed.judge(posting, [{"skill": "x", "kind": kind} for kind in kinds], age, reposted, "entry")
+    assert result["call"] == call
+    assert all(reason["good"] for reason in result["reasons"]) == (call == "apply")
+
+
+def test_verdicts_need_skills_and_can_filter(client, auth_headers):
+    store(greenhouse(1), greenhouse(2, "Platform Engineer", body="Kafka"), greenhouse(3, "Developer", body="A friendly team"))
+    assert all(item["verdict"] is None for item in read(client, auth_headers)["items"])
+    client.post("/api/v1/evidence", headers=auth_headers, json={"category": "achievement", "title": "Orders API", "statement": "Built it in Python.", "verified": True, "tags": []})
+    result = read(client, auth_headers)
+    assert result["calls"] == {"apply": 1, "stretch": 0, "skip": 1} and result["total"] == 3
+    assert [item["verdict"] and item["verdict"]["call"] for item in result["items"]] == ["apply", None, "skip"]
+    only = read(client, auth_headers, "?call=apply")
+    assert only["total"] == 1 and only["items"][0]["title"] == "Backend Engineer" and only["calls"] == result["calls"]
+    assert client.get("/api/v1/feed?call=maybe", headers=auth_headers).status_code == 422
