@@ -106,8 +106,12 @@ def rank_roles(db, skills: list[str], experience: str) -> dict:
         met, unmet, options = Counter(), Counter(), {}
         for posting in described:
             for need, wanted in requirements(posting.skills).items():
-                (met if wanted & have else unmet)[need] += 1
-                options.setdefault(need, Counter()).update(wanted)
+                if wanted & have:
+                    met[need] += 1
+                else:
+                    unmet[need] += 1
+                    # Only from unmet postings, so a skill the person has is never listed as missing.
+                    options.setdefault(need, Counter()).update(wanted)
         essential = [need for need, count in unmet.items() if need not in met and count / len(described) >= ESSENTIAL]
         match = round(100 * (needs_met * skills_used) ** 0.5 * 0.7 ** len(essential))
         if match == 0:
@@ -132,7 +136,7 @@ def rank_roles(db, skills: list[str], experience: str) -> dict:
         def common(counts: Counter, limit: int) -> list[dict]:
             return [{"skill": label(need), "percent": round(100 * count / len(described))} for need, count in counts.most_common(limit) if count / len(described) >= COMMON]
 
-        asked = {skill for counts in options.values() for skill in counts}
+        asked = asks[key]
         result.append({
             "key": key, "name": name, "match": match, "strength": strength(match), "needs_met": round(100 * needs_met), "skills_used": round(100 * skills_used), "postings": len(described),
             "have": [skill for skill in skills if skill in asked][:10], "missing": common(unmet, 4), "essential_missing": [label(need) for need in essential],
