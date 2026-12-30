@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import logging
+import re
 from threading import Lock
 
 import httpx
@@ -181,7 +182,12 @@ def _wanted(posting, prefs: dict) -> bool:
     if levels is not None and posting.level not in levels:
         return False
     title = posting.title.lower()
-    return not prefs["titles"] or any(all(word in title for word in wanted.lower().split()) for wanted in prefs["titles"])
+
+    def named(word: str) -> bool:
+        # Short words such as "ai" or "ui" must start a word, or they match "maintenance" and "building".
+        return bool(re.search(rf"(?<![a-z]){re.escape(word)}", title)) if len(word) <= 3 else word in title
+
+    return not prefs["titles"] or any(all(named(word) for word in wanted.lower().split()) for wanted in prefs["titles"])
 
 
 def judge(posting, shown: list[dict], age: int | None, first_listed_days: int | None, experience: str) -> dict | None:

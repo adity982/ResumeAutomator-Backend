@@ -33,6 +33,8 @@ with SessionLocal() as db:
     rows = []
     for number, (title, days) in enumerate([("Backend Engineer", 2), ("Platform Developer", 6), ("Data Engineer", 120)], 1):
         rows.append({"external_id": f"e2e-{number}", "title": title, "location": "Bengaluru, India", "cities": ["Bengaluru"], "remote": False, "in_india": True, "url": f"https://example.com/jobs/{number}", "content_hash": str(number) * 64, "posted_at": now - dt.timedelta(days=days), "body": "<p>Synthetic test posting. Build Python and FastAPI services with PostgreSQL and Kafka. 1+ years of experience.</p>"})
+    # Senior roles stay out of the default feed, but give role matching enough postings to compare.
+    rows += [{**rows[0], "external_id": f"e2e-senior-{number}", "title": f"Senior Backend Developer {number}", "url": f"https://example.com/jobs/senior-{number}", "content_hash": f"s{number}" * 32} for number in range(1, 6)]
     feed.store_board(db, "greenhouse:groww", rows)
     db.commit()
 import uvicorn

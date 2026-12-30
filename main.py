@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import settings
 from app.middleware import RateLimitMiddleware, RequestContextMiddleware, BodyLimitMiddleware
-from app.routers import core, health, workflows, portfolio, connections, productivity, feed
+from app.routers import core, health, workflows, portfolio, connections, productivity, feed, roles
 
 
 def create_app() -> FastAPI:
@@ -59,6 +59,7 @@ def create_app() -> FastAPI:
     app.include_router(connections.router)
     app.include_router(productivity.router)
     app.include_router(feed.router)
+    app.include_router(roles.router)
     return app
 
 
