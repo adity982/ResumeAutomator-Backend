@@ -55,8 +55,8 @@ def test_ranks_the_fitting_role_first_and_links_real_openings(client):
 
 
 def test_alternatives_count_as_one_requirement():
-    assert role_match.coverage(["Java", "Python", "Go", "AWS", "Docker"], {"Go", "AWS", "Docker"}) == 1
-    assert role_match.coverage(["Python"], {"Python"}) == pytest.approx(1 / 3)
+    assert role_match.coverage(("Java", "Python", "Go", "AWS", "Docker"), {"Go", "AWS", "Docker"}) == 1
+    assert role_match.coverage(("Python",), {"Python"}) == pytest.approx(1 / 3)
     names = [skill for skills in role_match._ALTERNATIVES.values() for skill in skills]
     assert len(names) == len(set(names))
 

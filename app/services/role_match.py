@@ -3,11 +3,9 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from functools import lru_cache
 
-from sqlalchemy.orm import defer
-
-from .. import models
-from . import feed
+from . import feed, openings
 
 MIN_POSTINGS = 5  # Fewer postings say more about one employer than about the role.
 COMMON = 0.1  # Ignore skills that fewer than one in ten postings mention.
@@ -54,6 +52,7 @@ _PATTERNS = tuple((key, re.compile(pattern, re.I)) for key, _, pattern, _ in _RO
 _LEVELS = {"entry": {"intern", "entry", "unknown"}, "mid": {"entry", "mid", "unknown"}, "any": None}
 
 
+@lru_cache(maxsize=20_000)
 def role_for(title: str) -> str | None:
     return next((key for key, pattern in _PATTERNS if pattern.search(title)), None)
 
@@ -62,18 +61,24 @@ def strength(match: int) -> str:
     return "strong" if match >= 60 else "partial" if match >= 40 else "low"
 
 
-def requirements(skills: list[str]) -> dict[str, set[str]]:
+@lru_cache(maxsize=20_000)
+def requirements(skills: tuple[str, ...]) -> dict[str, frozenset[str]]:
     """Group a posting's skills into separate requirements, each met by any skill in its set."""
     result: dict[str, set[str]] = {}
     for skill in skills:
         result.setdefault(_GROUP_OF.get(skill, skill), set()).add(skill)
-    return result
+    return {need: frozenset(options) for need, options in result.items()}
 
 
-def coverage(skills: list[str], have: set[str]) -> float:
+def coverage(skills: tuple[str, ...], have: set[str]) -> float:
     needs = requirements(skills).values()
     # Meeting the only requirement a posting mentions is weak evidence, so assume at least three.
-    return sum(bool(options & have) for options in needs) / max(len(needs), 3)
+    return sum(not options.isdisjoint(have) for options in needs) / max(len(needs), 3)
+
+
+def ranked(counts: Counter) -> list[tuple[str, int]]:
+    """Most common first, and by name when equal, so the same resume always gets the same wording."""
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))
 
 
 def rank_roles(db, skills: list[str], experience: str) -> dict:
@@ -85,14 +90,21 @@ def rank_roles(db, skills: list[str], experience: str) -> dict:
     """
     moment, have, levels = feed.now_utc(), set(skills), _LEVELS[experience]
     groups: dict[str, list] = {}
-    query = db.query(models.JobPosting).options(defer(models.JobPosting.description))
-    for posting in query.filter(models.JobPosting.closed_at.is_(None), models.JobPosting.last_seen_at > moment - feed.TRUST_FOR):
+    for posting in openings.current(db, moment - feed.TRUST_FOR):
         role = role_for(posting.title)
         if role:
             groups.setdefault(role, []).append(posting)
     described_by = {key: [posting for posting in postings if posting.skills] for key, postings in groups.items()}
     described_by = {key: postings for key, postings in described_by.items() if len(postings) >= MIN_POSTINGS}
-    asks = {key: Counter(skill for posting in postings for skill in posting.skills) for key, postings in described_by.items()}
+    # Many postings list the same skills, so each distinct list is scored once and weighted by how often it occurs.
+    lists_by = {key: Counter(posting.skills for posting in postings) for key, postings in described_by.items()}
+    asks = {}
+    for key, lists in lists_by.items():
+        asks[key] = Counter()
+        for wanted, count in lists.items():
+            for skill in wanted:
+                asks[key][skill] += count
+    met_share = {wanted: coverage(wanted, have) for wanted in {posting.skills for postings in groups.values() for posting in postings}}
     # Adding MIN_POSTINGS stops a role with few postings from looking like the main user of a skill.
     rate = {skill: {key: asks[key][skill] / (len(postings) + MIN_POSTINGS) for key, postings in described_by.items()} for skill in have}
     known = [by_role for by_role in rate.values() if any(by_role.values())]
@@ -101,46 +113,48 @@ def rank_roles(db, skills: list[str], experience: str) -> dict:
         described = described_by.get(key)
         if not described:
             continue
-        needs_met = sum(coverage(posting.skills, have) for posting in described) / len(described)
+        needs_met = sum(met_share[wanted] * count for wanted, count in lists_by[key].items()) / len(described)
         skills_used = sum(by_role[key] / max(by_role.values()) for by_role in known) / len(known) if known else 0
         met, unmet, options = Counter(), Counter(), {}
-        for posting in described:
-            for need, wanted in requirements(posting.skills).items():
-                if wanted & have:
-                    met[need] += 1
+        for listed, count in lists_by[key].items():
+            for need, wanted in requirements(listed).items():
+                if not wanted.isdisjoint(have):
+                    met[need] += count
                 else:
-                    unmet[need] += 1
+                    unmet[need] += count
                     # Only from unmet postings, so a skill the person has is never listed as missing.
-                    options.setdefault(need, Counter()).update(wanted)
-        essential = [need for need, count in unmet.items() if need not in met and count / len(described) >= ESSENTIAL]
+                    chosen = options.setdefault(need, Counter())
+                    for skill in wanted:
+                        chosen[skill] += count
+        essential = [need for need, count in ranked(unmet) if need not in met and count / len(described) >= ESSENTIAL]
         match = round(100 * (needs_met * skills_used) ** 0.5 * 0.7 ** len(essential))
         if match == 0:
             continue
-        openings = []
+        recent = []
         for posting in groups[key]:
-            posted = feed.utc(posting.posted_at)
+            posted = posting.posted_at
             age = max(0, (moment - posted).days) if posted else None
             if (levels is not None and posting.level not in levels) or (age is not None and age > FRESH_DAYS):
                 continue
-            order = (coverage(posting.skills, have), -(age if age is not None else FRESH_DAYS), posting.id)
-            openings.append((order, {
+            order = (met_share[posting.skills], -(age if age is not None else FRESH_DAYS), posting.id)
+            recent.append((order, {
                 "id": posting.id, "title": posting.title, "company": posting.company, "location": posting.location,
-                "url": posting.url, "age_days": age, "remote_unconfirmed": bool(posting.remote and not posting.in_india),
+                "url": posting.url, "age_days": age, "remote_unconfirmed": posting.remote and not posting.in_india,
             }))
-        openings.sort(key=lambda row: row[0], reverse=True)
+        recent.sort(key=lambda row: row[0], reverse=True)
 
         def label(need: str) -> str:
             """Name the most requested options, since "a cloud platform" alone gives nothing to learn."""
-            return " or ".join(skill for skill, _ in options[need].most_common(2)) if need in _ALTERNATIVES else need
+            return " or ".join(skill for skill, _ in ranked(options[need])[:2]) if need in _ALTERNATIVES else need
 
         def common(counts: Counter, limit: int) -> list[dict]:
-            return [{"skill": label(need), "percent": round(100 * count / len(described))} for need, count in counts.most_common(limit) if count / len(described) >= COMMON]
+            return [{"skill": label(need), "percent": round(100 * count / len(described))} for need, count in ranked(counts)[:limit] if count / len(described) >= COMMON]
 
         asked = asks[key]
         result.append({
             "key": key, "name": name, "match": match, "strength": strength(match), "needs_met": round(100 * needs_met), "skills_used": round(100 * skills_used), "postings": len(described),
             "have": [skill for skill in skills if skill in asked][:10], "missing": common(unmet, 4), "essential_missing": [label(need) for need in essential],
-            "open_count": len(openings), "openings": [row for _, row in openings[:SHOWN_OPENINGS]], "feed_titles": titles,
+            "open_count": len(recent), "openings": [row for _, row in recent[:SHOWN_OPENINGS]], "feed_titles": titles,
         })
     result.sort(key=lambda role: (role["match"], role["open_count"]), reverse=True)
     return {"roles": result, "postings": sum(len(postings) for postings in described_by.values()), "fresh_days": FRESH_DAYS}

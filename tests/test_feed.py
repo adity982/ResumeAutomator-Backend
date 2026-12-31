@@ -55,7 +55,7 @@ def test_location_rules(location, india, remote):
     assert (result["in_india"], result["remote"]) == (india, remote)
 
 
-@pytest.mark.parametrize("title,text,level", [("Software Engineer", "5+ years of experience and 2+ years of experience with Go", "senior"), ("Software Engineer", "Over 30 years of investing experience. 1-3 years of experience required", "entry"), ("Software Engineer 2", "2+ years of experience", "mid"), ("Engineering Intern", "", "intern"), ("Senior Developer", "", "senior"), ("Developer", "Founded 10 years ago", "unknown")])
+@pytest.mark.parametrize("title,text,level", [("Software Engineer", "5+ years of experience and 2+ years of experience with Go", "senior"), ("Software Engineer", "Over 30 years of investing experience. 1-3 years of experience required", "entry"), ("Software Engineer 2", "2+ years of experience", "mid"), ("Intermediate Software Engineer", "2+ years of experience", "mid"), ("Engineering Intern", "", "intern"), ("Senior Developer", "", "senior"), ("Developer", "Founded 10 years ago", "unknown")])
 def test_level_rules(title, text, level):
     assert job_boards.level_for(title, job_boards.required_years(text)) == level
 
