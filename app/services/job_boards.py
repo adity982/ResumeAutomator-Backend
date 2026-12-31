@@ -26,15 +26,28 @@ _BOARDS = {
         "fivetran netskope imc:IMC_Trading deliveroo jfrog:JFrog gleanwork:Glean appian towerresearchcapital:Tower_Research_Capital "
         "gomotive:Motive twilio sumologic:Sumo_Logic sentinellabs:SentinelOne elastic toast zuora anthropic zoominfo:ZoomInfo commvault "
         "harnessinc:Harness samsara datadog worldquant:WorldQuant flexport coinbase newrelic:New_Relic singlestore:SingleStore yugabyte:YugabyteDB "
-        "tenstorrent 6sense:6sense launchdarkly:LaunchDarkly bitgo:BitGo agoda mixpanel neo4j:Neo4j waymo airbnb figma c3iot:C3_AI adyen qualtrics bloomreach"
+        "tenstorrent 6sense:6sense launchdarkly:LaunchDarkly bitgo:BitGo agoda mixpanel neo4j:Neo4j waymo airbnb figma c3iot:C3_AI adyen qualtrics bloomreach "
+        "nice:NICE noventiq a3c41b8b71eff8c4:Ivanti zocdoc aviatrix chainguard energyexemplarllc:Energy_Exemplar epickids:Epic_Kids "
+        "greenlandinvestmentmanagement:Greenland_Investment_Management karya roboyo sambanovasystems:SambaNova scopely "
+        "sonicwall:SonicWall sureify capco connectwise:ConnectWise cordance emergenceai:Emergence_AI newsweek "
+        "vmlenterprisesolutions:VML_Enterprise_Solutions alphasenseindia:AlphaSense anaplan conviva dunnhumby:dunnhumby gallup "
+        "kraftonindia:KRAFTON_India legion modulrfinance:Modulr momentumfinancialservicesgroup:Momentum_Financial_Services_Group "
+        "nasdaq skildai-careers:Skild_AI startree:StarTree tide truveta veeamsoftware:Veeam_Software wpp:WPP "
     ),
     "lever": (
         "paytm meesho hevodata:Hevo_Data zeta levelai:Level_AI mindtickle entrata nium jumpcloud:JumpCloud 100ms:100ms fampay:FamPay cred:CRED "
-        "egen netomi appzen:AppZen shyftlabs:ShyftLabs crypto:Crypto.com sonatype enveda veeva"
+        "egen netomi appzen:AppZen shyftlabs:ShyftLabs crypto:Crypto.com sonatype enveda veeva "
+        "brillio-2:Brillio aeratechnology:Aera_Technology Sprinto onit trackmind Wayground cin7 distro dnb:Dun_&_Bradstreet "
+        "uei:Universal_Electronics uvcyber:UltraViolet_Cyber weloglobal:Welo_Global firemon:FireMon matillion vendavo "
     ),
     "ashby": (
         "sarvam atlys airwallex openai:OpenAI kong snowflake signoz:SigNoz clickhouse:ClickHouse elevenlabs:ElevenLabs spotdraft:SpotDraft "
-        "atlan harvey notion redis gigaml:GigaML"
+        "atlan harvey notion redis gigaml:GigaML "
+        "rezolv:Rezolv_AI bolna:Bolna_AI lyzr uptimeai:UptimeAI Certa glomo:Glomopay humanarchive:Human_Archive kantiv netgear:NETGEAR "
+        "prelude sieve sophos actcareers:Act span:SPAN bureau neuralconcept:Neural_Concept refoldai:Refold_AI Arcfront "
+        "aiprise:AiPrise arrive buspatrol:BusPatrol cartesia cerebras:Cerebras_Systems certifyos:CertifyOS cynlr:CynLr darkroom "
+        "gen-digital:Gen_Digital granica grvt:GRVT liveramp-inc:LiveRamp metaforms oaknorth:OakNorth opengov:OpenGov "
+        "outmarket:Outmarket_AI pramaana-labs:Pramaana_Labs reactivemarkets:Reactive_Markets "
     ),
 }
 
@@ -61,9 +74,13 @@ _OPEN_REMOTE_NOISE = re.compile(r"\b(?:remote|work from home|global|globally|wor
 _TECH = re.compile(
     r"\b(?:engineer|engineering|developer|programmer|sde|sdet|swe|sre|devops|software|full[- ]?stack|front[- ]?end|back[- ]?end|"
     r"data (?:scientist|analyst|science|engineer)|machine learning|ml|ai researcher|research scientist|security analyst|architect|member of technical staff|mts)\b", re.I)
-_NOT_TECH = re.compile(r"\b(?:sales|recruiter|recruiting|talent|marketing|account (?:executive|manager)|business development|civil|mechanical|facilities|enablement|representative)\b", re.I)
+_NOT_TECH = re.compile(r"\b(?:sales|recruiter|recruiting|talent|marketing|account (?:executive|manager)|business development|civil|mechanical|facilities|enablement|representative|"
+    r"electrical|structural|hvac|materials|publishing|publication|supplier|field service|trade operations)\b", re.I)
+# Chip and circuit design, unless the title also says it is software.
+_HARDWARE = re.compile(r"\b(?:analog|mixed-signal|rtl|asic|fpga|physical design|design verification|ic design|hardware)\b", re.I)
+_SOFTWARE = re.compile(r"\b(?:software|firmware|embedded|developer)\b", re.I)
 _SENIOR = re.compile(r"\b(?:senior|sr|staff|principal|lead|leader|manager|director|head|vp|vice president|architect|distinguished|fellow|iii|iv|v|l[5-9])\b|\b(?:engineer|developer|sde|scientist|analyst|level)[ ,-]*[3-6]\b", re.I)
-_MID = re.compile(r"\b(?:ii|sde[- ]?2|l4|mid[- ]level)\b|\b(?:engineer|developer|scientist|analyst|level)[ ,-]*2\b", re.I)
+_MID = re.compile(r"\b(?:ii|intermediate|sde[- ]?2|l4|mid[- ]level)\b|\b(?:engineer|developer|scientist|analyst|level)[ ,-]*2\b", re.I)
 _ELSEWHERE = re.compile(r"\b(?:federal|onsite|emea|latam|usa?|uk|canada|europe|brazil|mexico)\b", re.I)
 _INTERN = re.compile(r"\b(?:intern|internship|trainee|apprentice|co-op)\b", re.I)
 _ENTRY = re.compile(r"\b(?:graduate|new grad|fresher|entry[- ]level|junior|jr|associate|sde[- ]?1|campus|early career)\b", re.I)
@@ -101,7 +118,9 @@ def canonical_skill(value: str) -> str:
 
 
 def is_tech(title: str) -> bool:
-    return bool(_TECH.search(title)) and not _NOT_TECH.search(title)
+    if not _TECH.search(title) or _NOT_TECH.search(title):
+        return False
+    return not _HARDWARE.search(title) or bool(_SOFTWARE.search(title))
 
 
 def place(location: str, country: str = "") -> dict:

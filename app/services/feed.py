@@ -13,7 +13,7 @@ from sqlalchemy.orm import defer
 
 from .. import models
 from ..database import SessionLocal
-from . import job_boards
+from . import job_boards, openings
 
 logger = logging.getLogger("resume_automator.feed")
 REFRESH_EVERY = dt.timedelta(hours=6)
@@ -170,7 +170,13 @@ def user_proof(db, uid: str, listed: list[str]) -> dict[str, dict]:
     return proof
 
 
-def _wanted(posting, prefs: dict) -> bool:
+def _title_test(wanted: str):
+    # Short words such as "ai" or "ui" must start a word, or they match "maintenance" and "building".
+    words = [re.compile((r"(?<![a-z])" if len(word) <= 3 else "") + re.escape(word)) for word in wanted.lower().split()]
+    return lambda title: all(word.search(title) for word in words)
+
+
+def _wanted(posting, prefs: dict, title_tests: list) -> bool:
     cities = set(prefs["locations"])
     here = posting.in_india and (not cities or not posting.cities or bool(cities & set(posting.cities)))
     if posting.remote:
@@ -182,12 +188,7 @@ def _wanted(posting, prefs: dict) -> bool:
     if levels is not None and posting.level not in levels:
         return False
     title = posting.title.lower()
-
-    def named(word: str) -> bool:
-        # Short words such as "ai" or "ui" must start a word, or they match "maintenance" and "building".
-        return bool(re.search(rf"(?<![a-z]){re.escape(word)}", title)) if len(word) <= 3 else word in title
-
-    return not prefs["titles"] or any(all(named(word) for word in wanted.lower().split()) for wanted in prefs["titles"])
+    return not title_tests or any(test(title) for test in title_tests)
 
 
 def judge(posting, shown: list[dict], age: int | None, first_listed_days: int | None, experience: str) -> dict | None:
@@ -244,44 +245,47 @@ def build_feed(db, uid: str, prefs: dict, caught_up_at, sort: str, limit: int, o
     moment = now_utc()
     actions = {posting_id: (state, job_id) for posting_id, state, job_id in db.query(models.FeedAction.posting_id, models.FeedAction.state, models.FeedAction.saved_job_id).filter_by(user_uid=uid)}
     proof = user_proof(db, uid, prefs["skills"])
-    items, too_old, hidden = [], 0, 0
-    for posting in db.query(models.JobPosting).options(defer(models.JobPosting.description)).filter(models.JobPosting.closed_at.is_(None), models.JobPosting.last_seen_at > moment - TRUST_FOR):
-        if not _wanted(posting, prefs):
+    title_tests = [_title_test(wanted) for wanted in prefs["titles"]]
+    since = utc(caught_up_at)
+    rows, too_old, hidden = [], 0, 0
+    for posting in openings.current(db, moment - TRUST_FOR):
+        if not _wanted(posting, prefs, title_tests):
             continue
         state, saved_job_id = actions.get(posting.id, ("", None))
         if state == "hidden":
             hidden += 1
             continue
-        posted = utc(posting.posted_at)
+        posted = posting.posted_at
         age = max(0, (moment - posted).days) if posted else None
         if prefs["max_age_days"] and age is not None and age > prefs["max_age_days"]:
             too_old += 1
             continue
         shown = [{"skill": skill, **proof[skill]} for skill in posting.skills if skill in proof]
-        missing = [skill for skill in posting.skills if skill not in proof]
         coverage = len(shown) / max(len(posting.skills), 3)
         rank = 60 * coverage + (max(0, 40 - age) if age is not None else 0) - (20 if posting.reposted_from else 0) - (30 if posting.remote and not posting.in_india else 0)
-        reposted = utc(posting.reposted_from)
+        reposted = posting.reposted_from
         verdict = judge(posting, shown, age, max(0, (moment - reposted).days) if reposted else None, prefs["experience"]) if proof else None
-        items.append((rank, posted, {
-            "verdict": verdict,
-            "id": posting.id, "title": posting.title, "company": posting.company, "location": posting.location, "url": posting.url,
-            "remote_unconfirmed": bool(posting.remote and not posting.in_india), "level": posting.level, "min_years": posting.min_years,
-            "posted_at": posted, "age_days": age, "reposted_from": reposted, "last_seen_at": utc(posting.last_seen_at),
-            "is_new": bool(caught_up_at and utc(posting.first_seen_at) > utc(caught_up_at)),
-            "shown_skills": shown, "missing_skills": missing, "saved_job_id": saved_job_id if state == "saved" else None,
-        }))
-    new_count = sum(item["is_new"] for _, _, item in items)
-    calls = {name: sum(bool(item["verdict"]) and item["verdict"]["call"] == name for _, _, item in items) for name in CALLS}
+        rows.append((rank, posting, verdict, age, shown, saved_job_id if state == "saved" else None))
+    new_count = sum(bool(since and row[1].first_seen_at > since) for row in rows)
+    calls = {name: sum(bool(row[2]) and row[2]["call"] == name for row in rows) for name in CALLS}
     if call:
-        items = [row for row in items if row[2]["verdict"] and row[2]["verdict"]["call"] == call]
+        rows = [row for row in rows if row[2] and row[2]["call"] == call]
     # A role called "skip" never outranks one worth applying to.
     tier = {"apply": 2, "stretch": 1, "skip": 0}
     oldest = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
-    key = (lambda row: (row[1] or oldest, row[2]["id"])) if sort == "newest" else (lambda row: (tier[row[2]["verdict"]["call"]] if row[2]["verdict"] else 1, row[0], row[1] or oldest, row[2]["id"]))
-    items.sort(key=key, reverse=True)
+    key = (lambda row: (row[1].posted_at or oldest, row[1].id)) if sort == "newest" else (lambda row: (tier[row[2]["call"]] if row[2] else 1, row[0], row[1].posted_at or oldest, row[1].id))
+    rows.sort(key=key, reverse=True)
+    # Only the requested page is described in full; the rest were needed just for counts and order.
+    items = [{
+        "verdict": verdict,
+        "id": posting.id, "title": posting.title, "company": posting.company, "location": posting.location, "url": posting.url,
+        "remote_unconfirmed": posting.remote and not posting.in_india, "level": posting.level, "min_years": posting.min_years,
+        "posted_at": posting.posted_at, "age_days": age, "reposted_from": posting.reposted_from, "last_seen_at": posting.last_seen_at,
+        "is_new": bool(since and posting.first_seen_at > since),
+        "shown_skills": shown, "missing_skills": [skill for skill in posting.skills if skill not in proof], "saved_job_id": saved_job_id,
+    } for _, posting, verdict, age, shown, saved_job_id in rows[offset:offset + limit]]
     return {
-        "items": [item for _, _, item in items[offset:offset + limit]], "total": len(items),
+        "items": items, "total": len(rows),
         "new_count": new_count, "calls": calls, "too_old_count": too_old, "hidden_count": hidden,
         "known_skills": sorted(proof), "generated_at": moment,
     }
