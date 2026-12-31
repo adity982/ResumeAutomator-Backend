@@ -30,7 +30,7 @@ def test_only_changed_boards_are_read_again():
             assert titles(db) == ["Data Engineer", "Platform Engineer"]  # The closed job is gone.
         finally:
             event.remove(engine, "before_cursor_execute", record)
-        reads = [parameters for statement, parameters in statements if "job_postings.title" in statement]
+        reads = [str(parameters) for statement, parameters in statements if "job_postings.title" in statement]  # A tuple on SQLite, a dict on Postgres.
         assert len(reads) == 1 and "greenhouse:groww" in reads[0] and "greenhouse:glance" not in reads[0]
 
 
