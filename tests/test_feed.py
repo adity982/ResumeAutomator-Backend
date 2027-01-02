@@ -67,6 +67,44 @@ def test_skills_ignore_ordinary_words():
     assert job_boards.canonical_skill("postgres") == "PostgreSQL" and job_boards.canonical_skill("golang") == "Go" and job_boards.canonical_skill("COBOL") == "COBOL"
 
 
+@pytest.mark.parametrize("text,skills", [
+    ("Python, R, SQL", ["Python", "SQL", "R"]), ("R&D team. Asha R leads it.", []), ("C/C++ firmware", ["C++", "C"]), ("Java, C, Python", ["Python", "Java", "C"]), ("Plan B or C. Series C funding.", []), ("C#", ["C#"]),
+    ("Excel, SQL", ["SQL", "Excel"]), ("You will excel at this. Excel in your role.", []), ("HTML5 and CSS3", ["HTML/CSS"]), ("Payment rails across countries", []), ("Ruby on Rails", ["Ruby", "Ruby on Rails"]),
+    ("Backed by Salesforce Ventures", []), ("Salesforce Developer", ["Salesforce"]), ("ASP.NET", [".NET"]), ("GitHub Actions", ["GitHub Actions"]), ("Express delivery", []),
+])
+def test_new_skills_and_their_lookalikes(text, skills):
+    assert job_boards.find_skills(text) == skills
+
+
+def test_every_skill_can_be_typed_and_grouped_by_its_own_name():
+    assert all(pattern == pattern.lower() for pattern in job_boards._SKILLS.values())  # They are matched against lowercased text.
+    for name in job_boards._SKILL_PATTERNS:
+        assert job_boards.canonical_skill(name) == name and job_boards.canonical_skill(name.lower()) in (name, name.lower()), name
+    assert [job_boards.canonical_skill(value) for value in ("c", "r", "excel", "SQL Server", "html")] == ["C", "R", "Excel", "SQL Server", "HTML/CSS"]
+
+
+def test_a_change_to_the_skills_rereads_unchanged_postings(monkeypatch):
+    job = greenhouse(body="Python and Helm.")
+    store(job)
+    with SessionLocal() as db:
+        db.query(models.JobPosting).update({"skills": ["Python"]})
+        db.commit()
+    store(job)  # Same skills version, so the posting is not parsed again.
+    with SessionLocal() as db:
+        assert db.query(models.JobPosting).one().skills == ["Python"]
+    monkeypatch.setattr(job_boards, "_SKILLS_VERSION", "next")
+    store(job)
+    with SessionLocal() as db:
+        row = db.query(models.JobPosting).one()
+        assert row.skills == ["Python", "Helm"] and row.reposted_from is None
+
+
+def test_an_employer_name_is_not_a_requirement():
+    store(greenhouse(body="Databricks builds on Python."), board="greenhouse:databricks")
+    with SessionLocal() as db:
+        assert db.query(models.JobPosting).one().skills == ["Python"]
+
+
 def test_closing_reopening_and_reposting():
     store(greenhouse(1, days=60), greenhouse(2, days=60))
     with SessionLocal() as db:

@@ -90,16 +90,40 @@ _YEARS = re.compile(r"\b(\d{1,2})\s*\+?\s*(?:(?:-|–|—|to)\s*\d{1,2}\s*\+?\s*
 _SKILLS = {
     "Python": r"python", "Java": r"java", "JavaScript": r"javascript|js", "TypeScript": r"typescript", "React": r"react(?:\.?js)?", "Angular": r"angular(?:js)?",
     "Vue": r"vue(?:\.?js)?", "Next.js": r"next\.?js", "Node.js": r"node(?:\.?js)", "Kotlin": r"kotlin", "Swift": r"swift", "Android": r"android", "iOS": r"ios",
-    "Flutter": r"flutter", "React Native": r"react native", "C++": r"c\+\+", "C#": r"c#", ".NET": r"\.net", "Rust": r"rust", "Ruby": r"ruby", "PHP": r"php", "Scala": r"scala",
+    "Flutter": r"flutter", "React Native": r"react native", "C++": r"c\+\+", "C#": r"c#", ".NET": r"(?:asp)?\.net|dotnet", "Rust": r"rust", "Ruby": r"ruby", "PHP": r"php", "Scala": r"scala",
     "SQL": r"sql", "PostgreSQL": r"postgres(?:ql)?", "MySQL": r"mysql", "MongoDB": r"mongodb", "Redis": r"redis", "Elasticsearch": r"elasticsearch", "Cassandra": r"cassandra",
     "Kafka": r"kafka", "Spark": r"(?:apache |py)?spark", "Airflow": r"airflow", "Snowflake": r"snowflake", "dbt": r"dbt", "AWS": r"aws|amazon web services", "Azure": r"azure",
     "GCP": r"gcp|google cloud", "Docker": r"docker", "Kubernetes": r"kubernetes|k8s", "Terraform": r"terraform", "Jenkins": r"jenkins", "CI/CD": r"ci/cd", "Linux": r"linux",
     "Git": r"git", "GraphQL": r"graphql", "REST APIs": r"rest(?:ful)? apis?", "gRPC": r"grpc", "Microservices": r"micro-?services", "FastAPI": r"fastapi", "Django": r"django",
-    "Flask": r"flask", "Spring": r"spring(?: ?boot)?", "Machine learning": r"machine learning", "PyTorch": r"pytorch", "TensorFlow": r"tensorflow", "LLMs": r"llms?|large language models?",
+    "Flask": r"flask", "Spring": r"spring(?: ?boot)?", "Machine learning": r"machine learning", "PyTorch": r"pytorch", "TensorFlow": r"tensorflow", "LLMs": r"llms?|large language models?|generative ai|gen ?ai",
     "RAG": r"rag|retrieval[- ]augmented", "Tableau": r"tableau", "Power BI": r"power ?bi", "Selenium": r"selenium", "Playwright": r"playwright", "Prometheus": r"prometheus", "Grafana": r"grafana",
+    "HTML/CSS": r"html5?|css3?|sass|scss", "Redux": r"redux", "Tailwind CSS": r"tailwind(?: ?css)?", "Express": r"express\.?js", "NestJS": r"nest\.?js", "Laravel": r"laravel",
+    "Ruby on Rails": r"ruby on rails|ror|rails (?:developer|engineer|framework)", "Hibernate": r"hibernate", "Objective-C": r"objective[- ]c", "SwiftUI": r"swiftui", "Jetpack Compose": r"jetpack compose",
+    "Oracle": r"oracle|pl/sql", "SQL Server": r"(?:ms|microsoft) ?sql(?: server)?|sql server|t-sql", "DynamoDB": r"dynamo ?db", "Firebase": r"firebase|firestore", "RabbitMQ": r"rabbit ?mq",
+    "Databricks": r"databricks", "BigQuery": r"big ?query", "Redshift": r"redshift", "Hadoop": r"hadoop", "Flink": r"flink", "ETL": r"etl|elt", "Looker": r"looker",
+    "Pandas": r"pandas", "NumPy": r"numpy", "scikit-learn": r"scikit[- ]learn|sklearn", "Deep learning": r"deep learning|neural networks?", "NLP": r"nlp|natural language processing",
+    "Computer vision": r"computer vision|opencv", "MLOps": r"ml ?ops", "MLflow": r"ml ?flow", "Hugging Face": r"hugging ?face", "LangChain": r"lang ?chain", "LangGraph": r"lang ?graph",
+    "LlamaIndex": r"llama ?index", "MCP": r"mcp|model context protocol", "Prompt engineering": r"prompt engineering",
+    "Vector databases": r"vector (?:databases?|dbs?|stores?)|pinecone|weaviate|milvus|faiss|qdrant|chroma ?db|pgvector",
+    "GitHub Actions": r"github actions", "GitLab CI": r"gitlab[- ]ci(?:/cd)?", "CircleCI": r"circle ?ci", "Argo CD": r"argo ?cd", "Ansible": r"ansible", "Helm": r"helm", "CloudFormation": r"cloudformation",
+    "Shell scripting": r"bash|shell[- ]script(?:s|ing)?|unix shell", "PowerShell": r"powershell", "TCP/IP": r"tcp[/ -]?ip", "Datadog": r"datadog", "Splunk": r"splunk", "New Relic": r"new relic",
+    "ELK stack": r"elk|kibana|logstash", "OpenTelemetry": r"open ?telemetry", "SIEM": r"siem", "OWASP": r"owasp", "Penetration testing": r"penetration test(?:s|ing)?|pen[- ]?test(?:s|ing)?", "OAuth": r"oauth(?: ?2(?:\.0)?)?",
+    "Cypress": r"cypress", "Postman": r"postman", "REST Assured": r"rest[- ]?assured", "Appium": r"appium", "JMeter": r"jmeter", "JUnit": r"junit", "TestNG": r"testng", "Cucumber": r"cucumber",
+    "Test automation": r"test automation|automation test(?:s|ing)?", "Manual testing": r"manual test(?:s|ing)?", "Data structures": r"data structures?|dsa", "OOP": r"oops?|object[- ]oriented(?: programming| design)?",
+    "Salesforce": r"salesforce (?:develop\w+|engineer\w*|admin\w*|platform|certified)|lightning web components?|visualforce|soql", "ServiceNow": r"servicenow",
 }
-_SKILL_PATTERNS = {name: re.compile(rf"(?<![\w.+#-])(?:{pattern})(?![\w+#])", re.I) for name, pattern in _SKILLS.items()}
+# These run on lowercased text. The bare pattern runs first because it is several times faster and rules out most skills.
+_QUICK = {name: re.compile(pattern) for name, pattern in _SKILLS.items()}
+_SKILL_PATTERNS = {name: re.compile(rf"(?<![\w.+#-])(?:{pattern})(?![\w+#])") for name, pattern in _SKILLS.items()}
 _SKILL_PATTERNS["Go"] = re.compile(r"\bGolang\b|\bgolang\b|(?<![\w-])Go(?=\s*(?:[,/;)]|\bor\b|\band\b(?! )|$))", re.M)
+# One-letter and everyday names count only in capitals, and only where a list of skills would put them.
+_LISTED = r"(?=\s*(?:[,/;)|]|\bor\b|\band\b|$))"
+_SKILL_PATTERNS["C"] = re.compile(r"(?<![\w.&'’+#-])C(?=\s*(?:/|,|&|\band\b|\bor\b)\s*C\+\+)|(?<=[,/|] )C(?=\s*[,/|])|\b[Ee]mbedded C\b(?![+#])|\bC (?:programming|language)\b")
+_SKILL_PATTERNS["R"] = re.compile(r"(?:[,/|(]\s*|\bor |\band )R" + _LISTED + r"|\bR (?:programming|language)\b|\bRStudio\b", re.M)
+_SKILL_PATTERNS["Excel"] = re.compile(r"\b(?:MS|Microsoft|Advanced|advanced)[ -]Excel\b|(?<![\w-])Excel" + _LISTED, re.M)
+_TYPED = {"go": "Go", "c": "C", "r": "R", "excel": "Excel"}
+# Part of each posting's hash, so a change to the skills re-reads postings that have not changed.
+_SKILLS_VERSION = hashlib.sha256(repr([(name, pattern.pattern) for name, pattern in _SKILL_PATTERNS.items()]).encode()).hexdigest()
 
 
 class BoardError(RuntimeError):
@@ -107,13 +131,15 @@ class BoardError(RuntimeError):
 
 
 def find_skills(text: str) -> list[str]:
-    return [name for name, pattern in _SKILL_PATTERNS.items() if pattern.search(text)]
+    lowered = text.lower()
+    return [name for name, pattern in _SKILL_PATTERNS.items()
+            if (_QUICK[name].search(lowered) and pattern.search(lowered) if name in _QUICK else pattern.search(text))]
 
 
 def canonical_skill(value: str) -> str:
     found = find_skills(value.strip())
-    if "go" == value.strip().lower():
-        return "Go"
+    if value.strip().lower() in _TYPED:
+        return _TYPED[value.strip().lower()]
     return found[-1] if found and len(value.split()) <= 3 else value.strip()
 
 
@@ -210,7 +236,7 @@ def parse_board(provider: str, payload) -> list[dict]:
             continue
         raw["title"], raw["location"] = " ".join(raw["title"].split())[:240], raw["location"][:240]
         raw["external_id"] = str(raw.pop("id"))[:120]
-        raw["content_hash"] = hashlib.sha256("\0".join((raw["title"], raw["location"], raw["url"], raw["body"])).encode()).hexdigest()
+        raw["content_hash"] = hashlib.sha256("\0".join((raw["title"], raw["location"], raw["url"], raw["body"], _SKILLS_VERSION)).encode()).hexdigest()
         result.append({**raw, **where})
     return result
 

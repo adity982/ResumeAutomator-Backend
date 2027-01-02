@@ -84,6 +84,8 @@ def store_board(db, key: str, postings: list[dict]) -> None:
                 setattr(row, name, posting[name])
             for name, value in job_boards.details(posting).items():
                 setattr(row, name, value)
+            # "Databricks" in a Databricks posting names the employer, not a requirement.
+            row.skills = [skill for skill in row.skills if skill != row.company]
             row.fingerprint = fingerprint(posting)
         row.posted_at, row.last_seen_at, row.closed_at = posting["posted_at"], moment, None
         # Same title and location, new ID, after the earlier listing disappeared.
