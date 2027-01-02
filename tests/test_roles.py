@@ -58,7 +58,7 @@ def test_alternatives_count_as_one_requirement():
     assert role_match.coverage(("Java", "Python", "Go", "AWS", "Docker"), {"Go", "AWS", "Docker"}) == 1
     assert role_match.coverage(("Python",), {"Python"}) == pytest.approx(1 / 3)
     names = [skill for skills in role_match._ALTERNATIVES.values() for skill in skills]
-    assert len(names) == len(set(names))
+    assert len(names) == len(set(names)) and set(names) <= set(role_match.feed.job_boards._SKILL_PATTERNS)
 
 
 def test_names_the_must_have_that_lowers_a_score(client):

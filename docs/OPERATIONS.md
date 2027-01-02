@@ -69,5 +69,6 @@ The feed reads the public Greenhouse, Lever and Ashby boards listed in `app/serv
 - `python -m app.refresh_feed` does the same work from any scheduler. It fetches only boards that are due.
 - `FEED_SYNC_ENABLED=false` stops all outbound feed requests. Existing postings stay readable until they reach the seven-day limit.
 - A full first load of 191 boards took about two and a half minutes and peaked at 164 MB on a developer laptop (31 December 2026). Expect it to be slower on a small instance.
+- Skills are listed in `app/services/job_boards.py`, with interchangeable ones grouped in `app/services/role_match.py`. After a change, each posting is re-read at its board's next refresh, so scores settle over the following refresh cycle (boards are due every six hours, when someone opens the site).
 - Matching and the feed use an in-memory copy of open postings (`app/services/openings.py`), without descriptions. Each request asks the database which boards changed and re-reads only those, so several processes stay correct. The first request after a restart loads every board.
 - Experience level and skills come from text rules, so they can be wrong. A repost is flagged only when a listing disappears and an identical title and location returns with a new ID, so none appear until the feed has been running for a while.
